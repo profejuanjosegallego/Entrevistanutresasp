@@ -130,7 +130,7 @@ Diseñe los endpoints necesarios para satisfacer los requerimientos funcionales 
 Complete la siguiente tabla:
 
 | Operación | Método HTTP | Endpoint | Código HTTP exitoso |
-|---|---|---|---|
+|-----------|-------------|----------|---------------------|
 | Registrar una novedad | | | |
 | Consultar todas las novedades | | | |
 | Consultar una novedad por identificador | | | |
