@@ -545,3 +545,338 @@ public class NovedadController {
     }
 }
 ```
+
+---
+
+## Pregunta 5. Lógica de negocio y manejo de errores
+
+### Principio general
+
+Cada validación se hace en la capa que tiene la información para decidir:
+
+- Validar **el formato de los datos recibidos** (¿llegó el campo? ¿el estado existe?) es trabajo de la entrada: el Controller con `@Valid` y la entidad con sus anotaciones.
+- Validar **una regla del negocio** (¿se puede eliminar esta novedad?) es trabajo del **Service**, porque necesita consultar el estado actual en la base de datos.
+- **Mostrar el error** al cliente es trabajo del `GlobalExceptionHandler`, para que todos los errores tengan el mismo formato.
+
+Todos los errores responden con el mismo JSON:
+
+```json
+{
+  "fecha": "2026-12-01T13:30:00.083662792",
+  "status": 404,
+  "error": "Not Found",
+  "mensaje": "No existe una novedad con el id 999"
+}
+```
+
+### Situación A. Registrar una novedad sin número de guía
+
+1. **Capa:** la validación se declara en la **entidad** `Novedad` y se activa en el **Controller**. Falla antes de llegar al Service.
+2. **Implementación:** en la entidad, `@NotBlank` sobre `numeroGuia`; en el controller, `@Valid` sobre el parámetro.
+
+   ```java
+   // En la entidad Novedad
+   @NotBlank(message = "El número de guía es obligatorio")
+   @Column(nullable = false)
+   private String numeroGuia;
+
+   // En el controller
+   @PostMapping
+   public ResponseEntity<Novedad> registrar(@Valid @RequestBody Novedad novedad) { ... }
+   ```
+
+   Si no cumple, Spring lanza `MethodArgumentNotValidException` y el `GlobalExceptionHandler` la convierte en respuesta. `@Column(nullable = false)` es una segunda defensa a nivel de base de datos.
+3. **Código HTTP:** `400 Bad Request`, porque el error está en lo que envió el cliente.
+4. **Mensaje al cliente:**
+
+   ```json
+   {
+     "fecha": "2026-12-01T13:29:59.349455802",
+     "status": 400,
+     "error": "Bad Request",
+     "mensaje": "El número de guía es obligatorio"
+   }
+   ```
+
+   Esta misma validación aplica a la descripción ("La descripción de la novedad es obligatoria"). Si faltan ambos, los mensajes se unen en el campo `mensaje`.
+
+### Situación B. Eliminar una novedad solucionada
+
+1. **Capa:** el **Service** (`NovedadService`), porque es una regla de negocio que depende del estado guardado.
+2. **Implementación:** el Service busca la novedad; si no existe lanza `RecursoNoEncontradoException`, y si su estado es `SOLUCIONADA` lanza `ReglaNegocioException`.
+
+   ```java
+   public void eliminar(Long id) {
+       Novedad novedad = buscarPorId(id);
+       if (novedad.getEstado() == EstadoNovedad.SOLUCIONADA) {
+           throw new ReglaNegocioException(
+                   "No se puede eliminar una novedad que ya está solucionada");
+       }
+       novedadRepository.delete(novedad);
+   }
+   ```
+3. **Código HTTP:** `409 Conflict`. La solicitud está bien escrita, pero choca con el estado actual del recurso (la novedad ya está solucionada).
+4. **Mensaje al cliente:**
+
+   ```json
+   {
+     "fecha": "2026-12-01T13:29:59.839603229",
+     "status": 409,
+     "error": "Conflict",
+     "mensaje": "No se puede eliminar una novedad que ya está solucionada"
+   }
+   ```
+
+### Situación C. Actualizar una novedad con un id que no existe
+
+1. **Capa:** el **Service**, que es quien consulta la base de datos por medio del Repository.
+2. **Implementación:** `actualizarEstado` primero llama a `buscarPorId`, que lanza la excepción si el `Optional` viene vacío.
+
+   ```java
+   public Novedad buscarPorId(Long id) {
+       return novedadRepository.findById(id)
+               .orElseThrow(() -> new RecursoNoEncontradoException(
+                       "No existe una novedad con el id " + id));
+   }
+
+   public Novedad actualizarEstado(Long id, EstadoNovedad nuevoEstado) {
+       Novedad novedad = buscarPorId(id);
+       novedad.setEstado(nuevoEstado);
+       return novedadRepository.save(novedad);
+   }
+   ```
+
+   Se busca antes de guardar a propósito: si se llamara directo a `save` con un id inexistente, se podría crear un registro nuevo en vez de dar error.
+3. **Código HTTP:** `404 Not Found`, porque el recurso pedido no existe.
+4. **Mensaje al cliente** (para `PATCH /api/novedades/999/estado`):
+
+   ```json
+   {
+     "fecha": "2026-12-01T13:29:59.688296197",
+     "status": 404,
+     "error": "Not Found",
+     "mensaje": "No existe una novedad con el id 999"
+   }
+   ```
+
+### Situación D. Registrar una novedad con el estado "Cancelada"
+
+1. **Capa:** la **entrada de datos**, es decir, la deserialización del JSON en el Controller, y el **enum** `EstadoNovedad` como regla de fondo. El Service nunca llega a ver el valor inválido.
+2. **Implementación:** como `estado` es un enum con solo tres valores, cuando Jackson intenta convertir `"CANCELADA"` no encuentra ese valor y lanza `HttpMessageNotReadableException`. El `GlobalExceptionHandler` la atrapa y devuelve el mensaje con los estados válidos.
+
+   ```java
+   @ExceptionHandler(HttpMessageNotReadableException.class)
+   public ResponseEntity<Map<String, Object>> manejarJsonInvalido(HttpMessageNotReadableException ex) {
+       String detalle = String.valueOf(ex.getMessage());
+       if (detalle.contains(EstadoNovedad.class.getName())) {
+           return construirRespuesta(HttpStatus.BAD_REQUEST, MENSAJE_ESTADO);
+       }
+       return construirRespuesta(HttpStatus.BAD_REQUEST, "El cuerpo de la solicitud no es válido");
+   }
+   ```
+
+   Lo mismo ocurre si el estado inválido viene en la URL (`GET /api/novedades/estado/CANCELADA`): se lanza `MethodArgumentTypeMismatchException` y se responde igual. Y aplica también al `PATCH` del estado.
+
+   **Doble protección:** además, el método `registrar` del Service ignora el estado que mande el cliente y siempre pone `PENDIENTE`. Así, incluso un estado válido como `SOLUCIONADA` enviado en el registro no se respeta.
+3. **Código HTTP:** `400 Bad Request`, porque el cliente envió un valor que no existe en el sistema.
+4. **Mensaje al cliente:**
+
+   ```json
+   {
+     "fecha": "2026-12-01T13:29:59.472710436",
+     "status": 400,
+     "error": "Bad Request",
+     "mensaje": "Estado no permitido. Los estados válidos son: PENDIENTE, EN_REVISION, SOLUCIONADA"
+   }
+   ```
+
+### Resumen de las situaciones
+
+| Situación | Capa que valida | Mecanismo | Código HTTP |
+|---|---|---|---|
+| A. Sin número de guía | Entidad y Controller | `@NotBlank` y `@Valid` | 400 Bad Request |
+| B. Eliminar solucionada | Service | `ReglaNegocioException` | 409 Conflict |
+| C. Actualizar id inexistente | Service | `RecursoNoEncontradoException` | 404 Not Found |
+| D. Estado "Cancelada" | Entrada JSON y enum | `HttpMessageNotReadableException` | 400 Bad Request |
+
+### Código del `NovedadService`
+
+```java
+package com.tcc.novedades.service;
+
+import com.tcc.novedades.exception.RecursoNoEncontradoException;
+import com.tcc.novedades.exception.ReglaNegocioException;
+import com.tcc.novedades.model.EstadoNovedad;
+import com.tcc.novedades.model.Novedad;
+import com.tcc.novedades.repository.NovedadRepository;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class NovedadService {
+
+    private final NovedadRepository novedadRepository;
+
+    public NovedadService(NovedadRepository novedadRepository) {
+        this.novedadRepository = novedadRepository;
+    }
+
+    public Novedad registrar(Novedad novedad) {
+        // El sistema decide estos datos, sin importar lo que mande el cliente
+        novedad.setId(null);
+        novedad.setEstado(EstadoNovedad.PENDIENTE);
+        novedad.setFechaRegistro(LocalDateTime.now());
+        return novedadRepository.save(novedad);
+    }
+
+    public List<Novedad> listar() {
+        return novedadRepository.findAll();
+    }
+
+    public Novedad buscarPorId(Long id) {
+        return novedadRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "No existe una novedad con el id " + id));
+    }
+
+    public List<Novedad> buscarPorEstado(EstadoNovedad estado) {
+        return novedadRepository.findByEstado(estado);
+    }
+
+    public Novedad actualizarEstado(Long id, EstadoNovedad nuevoEstado) {
+        Novedad novedad = buscarPorId(id);
+        novedad.setEstado(nuevoEstado);
+        return novedadRepository.save(novedad);
+    }
+
+    public void eliminar(Long id) {
+        Novedad novedad = buscarPorId(id);
+        if (novedad.getEstado() == EstadoNovedad.SOLUCIONADA) {
+            throw new ReglaNegocioException(
+                    "No se puede eliminar una novedad que ya está solucionada");
+        }
+        novedadRepository.delete(novedad);
+    }
+}
+```
+
+En `registrar` también se pone `setId(null)`, para que un cliente no pueda sobrescribir una novedad existente enviando un `id` en el JSON.
+
+### Excepciones propias
+
+Las dos extienden `RuntimeException`, así no hay que declarar `throws` en cada método.
+
+```java
+package com.tcc.novedades.exception;
+
+public class RecursoNoEncontradoException extends RuntimeException {
+
+    public RecursoNoEncontradoException(String mensaje) {
+        super(mensaje);
+    }
+}
+```
+
+```java
+package com.tcc.novedades.exception;
+
+public class ReglaNegocioException extends RuntimeException {
+
+    public ReglaNegocioException(String mensaje) {
+        super(mensaje);
+    }
+}
+```
+
+### Código del `GlobalExceptionHandler`
+
+```java
+package com.tcc.novedades.exception;
+
+import com.tcc.novedades.model.EstadoNovedad;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    private static final String MENSAJE_ESTADO =
+            "Estado no permitido. Los estados válidos son: PENDIENTE, EN_REVISION, SOLUCIONADA";
+
+    // Situación A: falta el número de guía o la descripción
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> manejarValidacion(MethodArgumentNotValidException ex) {
+        String mensaje = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> error.getDefaultMessage())
+                .collect(Collectors.joining(". "));
+        return construirRespuesta(HttpStatus.BAD_REQUEST, mensaje);
+    }
+
+    // Situación D: estado inválido dentro del JSON (por ejemplo "CANCELADA")
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> manejarJsonInvalido(HttpMessageNotReadableException ex) {
+        String detalle = String.valueOf(ex.getMessage());
+        if (detalle.contains(EstadoNovedad.class.getName())) {
+            return construirRespuesta(HttpStatus.BAD_REQUEST, MENSAJE_ESTADO);
+        }
+        return construirRespuesta(HttpStatus.BAD_REQUEST, "El cuerpo de la solicitud no es válido");
+    }
+
+    // Estado inválido en la URL: /api/novedades/estado/CANCELADA
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, Object>> manejarTipoInvalido(MethodArgumentTypeMismatchException ex) {
+        if (EstadoNovedad.class.equals(ex.getRequiredType())) {
+            return construirRespuesta(HttpStatus.BAD_REQUEST, MENSAJE_ESTADO);
+        }
+        return construirRespuesta(HttpStatus.BAD_REQUEST, "El parámetro '" + ex.getName() + "' no es válido");
+    }
+
+    // Situación C: la novedad no existe
+    @ExceptionHandler(RecursoNoEncontradoException.class)
+    public ResponseEntity<Map<String, Object>> manejarNoEncontrado(RecursoNoEncontradoException ex) {
+        return construirRespuesta(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    // Situación B: se viola una regla de negocio
+    @ExceptionHandler(ReglaNegocioException.class)
+    public ResponseEntity<Map<String, Object>> manejarReglaNegocio(ReglaNegocioException ex) {
+        return construirRespuesta(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    private ResponseEntity<Map<String, Object>> construirRespuesta(HttpStatus status, String mensaje) {
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("fecha", LocalDateTime.now());
+        cuerpo.put("status", status.value());
+        cuerpo.put("error", status.getReasonPhrase());
+        cuerpo.put("mensaje", mensaje);
+        return ResponseEntity.status(status).body(cuerpo);
+    }
+}
+```
+
+`@RestControllerAdvice` hace que esta clase atienda las excepciones de todos los controladores, así el formato del error es siempre el mismo y los controllers no necesitan `try-catch`.
+
+---
+
+## Resumen de las reglas de negocio
+
+| Regla de negocio del enunciado | Dónde se cumple |
+|---|---|
+| No se puede registrar una novedad sin número de guía. | Entidad `Novedad` (`@NotBlank`, `@Column(nullable = false)`) y `@Valid` en el Controller. Responde 400. |
+| La descripción de la novedad es obligatoria. | Entidad `Novedad` (`@NotBlank`, `@Column(nullable = false, length = 500)`) y `@Valid` en el Controller. Responde 400. |
+| Toda novedad nueva se registra con el estado pendiente. | `NovedadService.registrar` fuerza `PENDIENTE`, sin importar lo que envíe el cliente. |
+| No se puede eliminar una novedad ya solucionada. | `NovedadService.eliminar` lanza `ReglaNegocioException`; el handler responde 409. |
+| No se puede actualizar una novedad que no existe. | `NovedadService.actualizarEstado` usa `buscarPorId`, que lanza `RecursoNoEncontradoException`; el handler responde 404. |
+| El sistema solo acepta los estados definidos por la empresa. | Enum `EstadoNovedad` con `@Enumerated(EnumType.STRING)`; los valores inválidos los atrapa el `GlobalExceptionHandler` con 400. |
