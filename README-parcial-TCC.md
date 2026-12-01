@@ -1,4 +1,13 @@
+
 # Parcial TCC: Sistema de gestión de novedades logísticas
+
+**Integrantes:**
+
+- Diógenes Zambrano
+- Hernán Darío Pérez
+- Felipe Hincapié
+
+---
 
 ## Pregunta 1. Comprensión del problema
 
