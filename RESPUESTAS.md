@@ -4,9 +4,9 @@
 
 ## Integrantes
 
-- Nombre: ______________________________  Documento: ____________________
-- Nombre: ______________________________  Documento: ____________________
-- Nombre: ______________________________  Documento: ____________________
+- José David Correa Builes
+- José David Valencia
+- José Manuel Botero
 
 ## Índice
 
