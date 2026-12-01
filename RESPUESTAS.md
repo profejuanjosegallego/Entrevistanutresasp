@@ -178,3 +178,160 @@ sequenceDiagram
 8. **La base de datos guarda la fila** y le asigna el `id` automático.
 9. **La respuesta sube por las capas.** La novedad guardada (ya con id, fecha y estado) vuelve del Repository al Service y de este al Controller.
 10. **El Controller responde** `201 Created` con la novedad en formato JSON.
+
+---
+
+## Pregunta 3. Modelado de la información
+
+### Enum de estados
+
+El enum `EstadoNovedad` representa los tres estados que define la empresa. Un enum **garantiza que solo existan esos valores**: es imposible crear una novedad con el estado "CANCELADA" porque Java no la reconoce.
+
+```java
+package com.tcc.novedades.model;
+
+public enum EstadoNovedad {
+    PENDIENTE,
+    EN_REVISION,
+    SOLUCIONADA
+}
+```
+
+### Clase `Novedad`
+
+```java
+package com.tcc.novedades.model;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.validation.constraints.NotBlank;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "novedades")
+public class Novedad {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @NotBlank(message = "El número de guía es obligatorio")
+    @Column(nullable = false)
+    private String numeroGuia;
+
+    private String nombreTransportador;
+
+    private String municipio;
+
+    @NotBlank(message = "La descripción de la novedad es obligatoria")
+    @Column(nullable = false, length = 500)
+    private String descripcion;
+
+    private LocalDateTime fechaRegistro;
+
+    @Enumerated(EnumType.STRING)
+    private EstadoNovedad estado;
+
+    public Novedad() {
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getNumeroGuia() {
+        return numeroGuia;
+    }
+
+    public void setNumeroGuia(String numeroGuia) {
+        this.numeroGuia = numeroGuia;
+    }
+
+    public String getNombreTransportador() {
+        return nombreTransportador;
+    }
+
+    public void setNombreTransportador(String nombreTransportador) {
+        this.nombreTransportador = nombreTransportador;
+    }
+
+    public String getMunicipio() {
+        return municipio;
+    }
+
+    public void setMunicipio(String municipio) {
+        this.municipio = municipio;
+    }
+
+    public String getDescripcion() {
+        return descripcion;
+    }
+
+    public void setDescripcion(String descripcion) {
+        this.descripcion = descripcion;
+    }
+
+    public LocalDateTime getFechaRegistro() {
+        return fechaRegistro;
+    }
+
+    public void setFechaRegistro(LocalDateTime fechaRegistro) {
+        this.fechaRegistro = fechaRegistro;
+    }
+
+    public EstadoNovedad getEstado() {
+        return estado;
+    }
+
+    public void setEstado(EstadoNovedad estado) {
+        this.estado = estado;
+    }
+}
+```
+
+### Tabla de atributos
+
+| Atributo | Tipo | Justificación |
+|---|---|---|
+| `id` | `Long` | Identificador único. Es la llave primaria (`@Id`) y la base de datos lo genera sola con `@GeneratedValue(strategy = GenerationType.IDENTITY)`. Se usa `Long` (y no `int`) porque aguanta millones de registros y puede ser `null` mientras la novedad no se ha guardado. |
+| `numeroGuia` | `String` | Es texto porque el número de guía puede tener letras, guiones o ceros a la izquierda (por ejemplo `TCC-2026-004581`) y no se hacen operaciones matemáticas con él. Si fuera un número, se perderían los ceros. Es obligatorio: `@NotBlank` y `@Column(nullable = false)`. |
+| `nombreTransportador` | `String` | Es un nombre, o sea texto. |
+| `municipio` | `String` | Nombre del municipio del Valle de Aburrá (Medellín, Bello, Itagüí, etc.), es texto. |
+| `descripcion` | `String` | Texto libre que cuenta lo que pasó. Es obligatoria y se limita a 500 caracteres con `@Column(nullable = false, length = 500)`, porque el valor por defecto (255) se quedaría corto para describir una novedad. |
+| `fechaRegistro` | `LocalDateTime` | Guarda fecha y hora del registro. Es mejor que `Date` porque es la clase moderna de Java, no se puede modificar por accidente y es fácil de usar. Se necesita la hora (no solo el día) para saber cuándo ocurrió cada novedad. La asigna el sistema, no el cliente. |
+| `estado` | `EstadoNovedad` (enum) | Limita los valores a PENDIENTE, EN_REVISION y SOLUCIONADA. Con `@Enumerated(EnumType.STRING)` se guarda el nombre del estado en la base de datos. |
+
+### Por qué `EnumType.STRING` y no `ORDINAL`
+
+Con `ORDINAL`, la base de datos guarda la posición del estado: 0, 1 o 2. Si algún día alguien reordena el enum o agrega un estado en la mitad (por ejemplo, poner `RECHAZADA` antes de `SOLUCIONADA`), **los números cambian de significado y los datos viejos quedan corruptos**: una novedad que era SOLUCIONADA podría pasar a verse como otro estado. Con `STRING` se guarda el texto ("PENDIENTE"), que no depende del orden y además se entiende al mirar la tabla directamente.
+
+### Encapsulamiento
+
+Todos los atributos son `private`: nadie fuera de la clase puede leerlos o modificarlos directamente. El acceso se hace por medio de **getters y setters** públicos. Esto sirve porque:
+
+- La clase controla cómo se usan sus datos; si mañana se quiere validar algo al asignar un valor, se hace en el setter sin cambiar el resto del programa.
+- Protege la información de cambios accidentales desde otras clases.
+- Frameworks como Hibernate y Jackson (que convierte JSON a objetos) usan estos métodos y el constructor vacío para crear y llenar los objetos.
+
+### Anotaciones usadas
+
+| Anotación | Para qué sirve |
+|---|---|
+| `@Entity` | Indica que la clase es una entidad: se guarda en la base de datos. |
+| `@Table(name = "novedades")` | Define el nombre de la tabla. |
+| `@Id` | Marca el atributo que identifica de manera única cada fila. |
+| `@GeneratedValue(strategy = GenerationType.IDENTITY)` | La base de datos genera el id automáticamente (autoincremental). |
+| `@Column(nullable = false, length = 500)` | Configura la columna: no acepta nulos y fija el tamaño máximo. |
+| `@Enumerated(EnumType.STRING)` | Guarda el enum como texto. |
+| `@NotBlank(message = "...")` | Valida que el texto no sea nulo, ni vacío, ni solo espacios, y define el mensaje de error. |
