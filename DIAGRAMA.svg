@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1160" viewBox="0 0 1000 1160" role="img" aria-labelledby="title description">
+  <title id="title">Flujo de registro de una novedad logística</title>
+  <desc id="description">Diagrama de flujo desde el ingreso de la novedad por el transportador hasta su validación, almacenamiento y respuesta de la API. Los datos incompletos regresan al formulario.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0 0L10 5L0 10z" fill="#17212b"/>
+    </marker>
+    <style>
+      .shape { fill: #17445a; stroke: #111820; stroke-width: 2; }
+      .connector { fill: none; stroke: #17212b; stroke-width: 2; marker-end: url(#arrow); }
+      .label { fill: #ffffff; font: 600 17px 'Segoe UI', Arial, sans-serif; text-anchor: middle; }
+      .branch { fill: #17212b; font: 700 14px 'Segoe UI', Arial, sans-serif; }
+      .heading { fill: #17212b; font: 700 25px 'Segoe UI', Arial, sans-serif; }
+      .subheading { fill: #40515e; font: 15px 'Segoe UI', Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="1160" fill="#ffffff"/>
+  <text class="heading" x="65" y="58">Flujo de registro de novedades logísticas</text>
+  <text class="subheading" x="65" y="84">Validación, almacenamiento y respuesta al transportador</text>
+  <rect x="45" y="108" width="910" height="1010" fill="none" stroke="#28343d" stroke-width="1.5"/>
+
+  <ellipse class="shape" cx="500" cy="155" rx="105" ry="35"/>
+  <text class="label" x="500" y="161">Inicio</text>
+
+  <path class="connector" d="M500 190V218"/>
+  <rect class="shape" x="330" y="220" width="340" height="72" rx="2"/>
+  <text class="label" x="500" y="249">
+    <tspan x="500">Transportador ingresa los datos</tspan>
+    <tspan x="500" dy="23">de la novedad</tspan>
+  </text>
+
+  <path class="connector" d="M500 292V328"/>
+  <rect class="shape" x="330" y="330" width="340" height="72" rx="2"/>
+  <text class="label" x="500" y="359">
+    <tspan x="500">La aplicación envía la solicitud</tspan>
+    <tspan x="500" dy="23">al Controller</tspan>
+  </text>
+
+  <path class="connector" d="M500 402V438"/>
+  <rect class="shape" x="330" y="440" width="340" height="72" rx="2"/>
+  <text class="label" x="500" y="469">
+    <tspan x="500">Controller revisa los datos</tspan>
+    <tspan x="500" dy="23">obligatorios</tspan>
+  </text>
+
+  <path class="connector" d="M500 512V538"/>
+  <polygon class="shape" points="500,540 680,610 500,680 320,610"/>
+  <text class="label" x="500" y="604">
+    <tspan x="500">¿Guía y descripción</tspan>
+    <tspan x="500" dy="23">están completas?</tspan>
+  </text>
+
+  <path class="connector" d="M320 610H260"/>
+  <text class="branch" x="276" y="594">NO</text>
+  <rect class="shape" x="65" y="573" width="190" height="74" rx="2"/>
+  <text class="label" x="160" y="602">
+    <tspan x="160">Solicitar que</tspan>
+    <tspan x="160" dy="23">complete los datos</tspan>
+  </text>
+  <path class="connector" d="M65 610H52V256H325"/>
+
+  <path class="connector" d="M500 680V718"/>
+  <text class="branch" x="516" y="704">SÍ</text>
+  <rect class="shape" x="330" y="720" width="340" height="76" rx="2"/>
+  <text class="label" x="500" y="749">
+    <tspan x="500">Service aplica las reglas y asigna</tspan>
+    <tspan x="500" dy="23">el estado Pendiente</tspan>
+  </text>
+
+  <path class="connector" d="M500 796V828"/>
+  <rect class="shape" x="330" y="830" width="340" height="72" rx="2"/>
+  <text class="label" x="500" y="859">
+    <tspan x="500">Repository guarda la novedad</tspan>
+    <tspan x="500" dy="23">en la base de datos</tspan>
+  </text>
+
+  <path class="connector" d="M670 866H722"/>
+  <path class="shape" d="M735 830H900V884Q817 868 735 884Z"/>
+  <text class="label" x="817" y="855">
+    <tspan x="817">Novedad</tspan>
+    <tspan x="817" dy="22">registrada</tspan>
+  </text>
+
+  <path class="connector" d="M500 902V938"/>
+  <rect class="shape" x="330" y="940" width="340" height="72" rx="2"/>
+  <text class="label" x="500" y="983">API responde 201 Created</text>
+
+  <path class="connector" d="M500 1012V1040"/>
+  <ellipse class="shape" cx="500" cy="1070" rx="105" ry="32"/>
+  <text class="label" x="500" y="1076">Fin</text>
+</svg>
