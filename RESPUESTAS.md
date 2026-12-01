@@ -335,3 +335,213 @@ Todos los atributos son `private`: nadie fuera de la clase puede leerlos o modif
 | `@Column(nullable = false, length = 500)` | Configura la columna: no acepta nulos y fija el tamaño máximo. |
 | `@Enumerated(EnumType.STRING)` | Guarda el enum como texto. |
 | `@NotBlank(message = "...")` | Valida que el texto no sea nulo, ni vacío, ni solo espacios, y define el mensaje de error. |
+
+---
+
+## Pregunta 4. Diseño de endpoints
+
+Todos los endpoints cuelgan de la ruta base `/api/novedades`. Se usan **sustantivos en plural** (el recurso) y no verbos: la acción la indica el método HTTP.
+
+### Tabla de endpoints
+
+| Operación | Método HTTP | Endpoint | Código HTTP exitoso |
+|---|---|---|---|
+| Registrar una novedad | `POST` | `/api/novedades` | `201 Created` |
+| Consultar todas las novedades | `GET` | `/api/novedades` | `200 OK` |
+| Consultar una novedad por identificador | `GET` | `/api/novedades/{id}` | `200 OK` |
+| Consultar novedades por estado | `GET` | `/api/novedades/estado/{estado}` | `200 OK` |
+| Actualizar el estado de una novedad | `PATCH` | `/api/novedades/{id}/estado` | `200 OK` |
+| Eliminar una novedad | `DELETE` | `/api/novedades/{id}` | `204 No Content` |
+
+**Justificación de los códigos:**
+
+- `POST` devuelve **201 Created** porque se creó un recurso nuevo; es más preciso que 200.
+- `GET` devuelve **200 OK** porque solo se consulta.
+- `DELETE` devuelve **204 No Content** porque la operación salió bien y ya no hay nada que mostrar, pues la novedad dejó de existir.
+- **`PATCH` y no `PUT`:** `PUT` reemplaza el recurso completo (habría que mandar todos los campos otra vez), mientras que `PATCH` modifica solo una parte. Aquí únicamente cambia un campo, el estado, así que `PATCH` es lo correcto y evita que el cliente borre por error otros datos.
+
+### 1. Anotaciones de Spring Boot para implementar los endpoints
+
+| Anotación | Explicación |
+|---|---|
+| `@RestController` | Marca la clase como controlador REST: sus métodos devuelven datos (JSON) y no páginas HTML. |
+| `@RequestMapping("/api/novedades")` | Define la ruta base de todos los endpoints de la clase. |
+| `@PostMapping` | Asocia un método con solicitudes `POST` (registrar). |
+| `@GetMapping` | Asocia un método con solicitudes `GET` (consultar). |
+| `@PatchMapping` | Asocia un método con solicitudes `PATCH` (cambiar el estado). |
+| `@DeleteMapping` | Asocia un método con solicitudes `DELETE` (eliminar). |
+| `@PathVariable` | Toma un valor de la URL, como el `{id}` o el `{estado}`. |
+| `@RequestBody` | Convierte el JSON del cuerpo de la solicitud en un objeto Java. |
+| `@Valid` | Activa las validaciones (`@NotBlank`, `@NotNull`) del objeto recibido. |
+| `ResponseEntity` | No es una anotación, es la clase que permite elegir el código HTTP y el cuerpo de la respuesta. |
+| `@Service` | Marca la clase de lógica de negocio para que Spring la administre. |
+| `@RestControllerAdvice` | Centraliza el manejo de errores de todos los controladores. |
+
+La clase `NovedadController` recibe el `NovedadService` por **inyección por constructor**, sin `@Autowired`: es más claro y facilita las pruebas.
+
+### 2. ¿Qué información debe enviar el cliente para registrar una novedad?
+
+El cliente envía:
+
+- `numeroGuia` (**obligatorio**): el envío al que pertenece la novedad.
+- `descripcion` (**obligatoria**): qué ocurrió.
+- `nombreTransportador`: quién reporta.
+- `municipio`: dónde ocurrió.
+
+El cliente **NO** envía:
+
+- **`id`:** lo genera la base de datos.
+- **`fechaRegistro`:** la asigna el sistema con la hora del servidor, para que nadie pueda inventar o alterar la fecha del reporte.
+- **`estado`:** el sistema siempre lo deja en `PENDIENTE`. Si el cliente lo manda, se ignora.
+
+La razón es la confianza: datos que controla el negocio los pone el servidor, no el cliente.
+
+### 3. Ejemplo de cuerpo JSON para registrar una novedad
+
+`POST /api/novedades`
+
+```json
+{
+  "numeroGuia": "TCC-2026-004581",
+  "nombreTransportador": "Carlos Restrepo",
+  "municipio": "Bello",
+  "descripcion": "Destinatario ausente. Se intentó la entrega dos veces en la dirección indicada."
+}
+```
+
+Respuesta `201 Created`:
+
+```json
+{
+  "id": 1,
+  "numeroGuia": "TCC-2026-004581",
+  "nombreTransportador": "Carlos Restrepo",
+  "municipio": "Bello",
+  "descripcion": "Destinatario ausente. Se intentó la entrega dos veces en la dirección indicada.",
+  "fechaRegistro": "2026-12-01T13:29:58.326973",
+  "estado": "PENDIENTE"
+}
+```
+
+Para cambiar el estado: `PATCH /api/novedades/1/estado`
+
+```json
+{
+  "estado": "EN_REVISION"
+}
+```
+
+Este cuerpo se recibe en una clase pequeña, `CambioEstadoRequest`, que solo tiene el campo `estado`:
+
+```java
+package com.tcc.novedades.dto;
+
+import com.tcc.novedades.model.EstadoNovedad;
+import jakarta.validation.constraints.NotNull;
+
+public class CambioEstadoRequest {
+
+    @NotNull(message = "El estado es obligatorio")
+    private EstadoNovedad estado;
+
+    public CambioEstadoRequest() {
+    }
+
+    public EstadoNovedad getEstado() {
+        return estado;
+    }
+
+    public void setEstado(EstadoNovedad estado) {
+        this.estado = estado;
+    }
+}
+```
+
+Nota: para mantener la solución sencilla, el registro recibe directamente la entidad `Novedad` con `@Valid @RequestBody`. En un proyecto más grande se usaría un **DTO de entrada**, para separar lo que el cliente puede enviar de lo que se guarda en la base de datos.
+
+### Repository usado por los endpoints
+
+```java
+package com.tcc.novedades.repository;
+
+import com.tcc.novedades.model.EstadoNovedad;
+import com.tcc.novedades.model.Novedad;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+
+public interface NovedadRepository extends JpaRepository<Novedad, Long> {
+
+    List<Novedad> findByEstado(EstadoNovedad estado);
+}
+```
+
+`JpaRepository` ya trae `save`, `findAll`, `findById` y `delete`. Solo se agrega `findByEstado`: Spring Data genera la consulta a partir del nombre del método.
+
+### Código completo del controller
+
+```java
+package com.tcc.novedades.controller;
+
+import com.tcc.novedades.dto.CambioEstadoRequest;
+import com.tcc.novedades.model.EstadoNovedad;
+import com.tcc.novedades.model.Novedad;
+import com.tcc.novedades.service.NovedadService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/novedades")
+public class NovedadController {
+
+    private final NovedadService novedadService;
+
+    public NovedadController(NovedadService novedadService) {
+        this.novedadService = novedadService;
+    }
+
+    @PostMapping
+    public ResponseEntity<Novedad> registrar(@Valid @RequestBody Novedad novedad) {
+        Novedad creada = novedadService.registrar(novedad);
+        return ResponseEntity.status(HttpStatus.CREATED).body(creada);
+    }
+
+    @GetMapping
+    public ResponseEntity<List<Novedad>> listar() {
+        return ResponseEntity.ok(novedadService.listar());
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<Novedad> buscarPorId(@PathVariable Long id) {
+        return ResponseEntity.ok(novedadService.buscarPorId(id));
+    }
+
+    @GetMapping("/estado/{estado}")
+    public ResponseEntity<List<Novedad>> buscarPorEstado(@PathVariable EstadoNovedad estado) {
+        return ResponseEntity.ok(novedadService.buscarPorEstado(estado));
+    }
+
+    @PatchMapping("/{id}/estado")
+    public ResponseEntity<Novedad> actualizarEstado(@PathVariable Long id,
+                                                    @Valid @RequestBody CambioEstadoRequest request) {
+        return ResponseEntity.ok(novedadService.actualizarEstado(id, request.getEstado()));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> eliminar(@PathVariable Long id) {
+        novedadService.eliminar(id);
+        return ResponseEntity.noContent().build();
+    }
+}
+```
