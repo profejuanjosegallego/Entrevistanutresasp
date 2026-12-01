@@ -89,8 +89,8 @@ Dividimos la aplicación en **capas**, donde cada una tiene una sola responsabil
 
 ```mermaid
 flowchart TD
-    C["Cliente: app movil, panel web, bot"]
-    subgraph SB["Aplicacion Spring Boot"]
+    C["Cliente: app móvil, panel web, bot"]
+    subgraph SB["Aplicación Spring Boot"]
         CT["Controller: NovedadController"]
         EH["GlobalExceptionHandler"]
         S["Service: NovedadService"]
@@ -98,21 +98,23 @@ flowchart TD
         M["Entity o Modelo: Novedad y EstadoNovedad"]
     end
     JPA["Spring Data JPA e Hibernate"]
-    DB[("Base de datos: PostgreSQL o MySQL en produccion, H2 en pruebas")]
+    DB[("Base de datos: PostgreSQL o MySQL en producción, H2 en pruebas")]
 
-    C -->|"1. Solicitud HTTP con JSON"| CT
-    CT -->|"2. Llama a la logica"| S
-    S -->|"3. Pide guardar o consultar"| R
-    R -->|"4. Usa"| JPA
-    JPA -->|"5. Consultas SQL"| DB
-    DB -->|"6. Filas de la tabla"| JPA
-    JPA -->|"7. Objetos Java"| R
-    R -->|"8. Devuelve entidades"| S
-    S -->|"9. Devuelve resultado"| CT
-    CT -->|"10. Respuesta HTTP con JSON"| C
+    C -->|"Paso 1: Solicitud HTTP con JSON"| CT
+    CT -->|"Paso 2: Llama a la lógica"| S
+    S -->|"Paso 3: Pide guardar o consultar"| R
+    R -->|"Paso 4: Usa"| JPA
+    JPA -->|"Paso 5: Consultas SQL"| DB
+    DB -->|"Paso 6: Filas de la tabla"| JPA
+    JPA -->|"Paso 7: Objetos Java"| R
+    R -->|"Paso 8: Devuelve entidades"| S
+    S -->|"Paso 9: Devuelve resultado"| CT
+    CT -->|"Paso 10: Respuesta HTTP con JSON"| C
 
+    M -.->|"Se usa en todas las capas"| CT
     M -.->|"Se usa en todas las capas"| S
-    CT -.->|"Si hay error o validacion falla"| EH
+    M -.->|"Se usa en todas las capas"| R
+    CT -.->|"Si hay error o la validación falla"| EH
     S -.->|"Si lanza una excepcion"| EH
     EH -.->|"Respuesta de error uniforme"| C
 ```
@@ -127,12 +129,12 @@ flowchart TD
 | **Repository** | Se encarga solo de guardar y leer datos. Oculta el acceso a la base de datos. | `NovedadRepository`, una interfaz que extiende `JpaRepository<Novedad, Long>` y agrega `findByEstado`. |
 | **Entity / Modelo** | Representa los datos del negocio y cómo se guardan en la tabla. Incluye las validaciones básicas de los campos. | `Novedad` (con `@Entity`) y el enum `EstadoNovedad`. |
 | **GlobalExceptionHandler** | Atrapa los errores de todas las capas y los convierte en una respuesta JSON uniforme con el código HTTP adecuado (400, 404, 409). | `GlobalExceptionHandler` con `@RestControllerAdvice`. |
-| **Spring Data JPA / Hibernate** | Traduce entre objetos Java y tablas. Genera el SQL (`INSERT`, `SELECT`, `DELETE`) sin que lo escribamos a mano. | Lo configura Spring Boot automáticamente; Hibernate es la implementación de JPA. |
+| **Spring Data JPA / Hibernate** | Traduce entre objetos Java y tablas. Genera el SQL (`INSERT`, `SELECT`, `UPDATE`, `DELETE`) sin que lo escribamos a mano. | Lo configura Spring Boot automáticamente; Hibernate es la implementación de JPA que trae Spring Boot por defecto. |
 | **Base de datos** | Guarda la información de forma permanente en la tabla `novedades`. | PostgreSQL o MySQL en producción, H2 (en memoria) para pruebas. |
 
 ### Por qué separar en capas
 
-- **Cada capa tiene un solo motivo para cambiar** (principio de responsabilidad única). Si TCC cambia una regla, se toca el Service; si cambia la base de datos, se toca la configuración y el Repository.
+- **Cada capa tiene un solo motivo para cambiar** (principio de responsabilidad única). Si TCC cambia una regla, se toca el Service; si cambia la base de datos, se toca solo la configuración (`application.properties` y el driver), y el Repository sigue igual gracias a JPA.
 - **Las reglas están en un solo lugar.** Aunque haya varios clientes, todos pasan por el mismo Service.
 - **Se puede probar cada parte por separado.**
 
@@ -142,7 +144,7 @@ flowchart TD
 sequenceDiagram
     actor T as Transportador
     participant C as NovedadController
-    participant V as Validacion Bean Validation
+    participant V as Validación Bean Validation
     participant S as NovedadService
     participant R as NovedadRepository
     participant DB as Base de datos
@@ -150,7 +152,7 @@ sequenceDiagram
 
     T->>C: POST /api/novedades con JSON
     C->>V: Valida el objeto Novedad
-    alt Falta el numero de guia
+    alt Falta el número de guía
         V-->>EH: MethodArgumentNotValidException
         EH-->>T: 400 Bad Request con mensaje
     else Datos validos
@@ -211,6 +213,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
 
@@ -223,14 +226,18 @@ public class Novedad {
     private Long id;
 
     @NotBlank(message = "El número de guía es obligatorio")
+    @Size(max = 30, message = "El número de guía no puede superar 30 caracteres")
     @Column(nullable = false)
     private String numeroGuia;
 
+    @Size(max = 100, message = "El nombre del transportador no puede superar 100 caracteres")
     private String nombreTransportador;
 
+    @Size(max = 100, message = "El municipio no puede superar 100 caracteres")
     private String municipio;
 
     @NotBlank(message = "La descripción de la novedad es obligatoria")
+    @Size(max = 500, message = "La descripción no puede superar 500 caracteres")
     @Column(nullable = false, length = 500)
     private String descripcion;
 
@@ -304,11 +311,11 @@ public class Novedad {
 
 | Atributo | Tipo | Justificación |
 |---|---|---|
-| `id` | `Long` | Identificador único. Es la llave primaria (`@Id`) y la base de datos lo genera sola con `@GeneratedValue(strategy = GenerationType.IDENTITY)`. Se usa `Long` (y no `int`) porque aguanta millones de registros y puede ser `null` mientras la novedad no se ha guardado. |
-| `numeroGuia` | `String` | Es texto porque el número de guía puede tener letras, guiones o ceros a la izquierda (por ejemplo `TCC-2026-004581`) y no se hacen operaciones matemáticas con él. Si fuera un número, se perderían los ceros. Es obligatorio: `@NotBlank` y `@Column(nullable = false)`. |
-| `nombreTransportador` | `String` | Es un nombre, o sea texto. |
-| `municipio` | `String` | Nombre del municipio del Valle de Aburrá (Medellín, Bello, Itagüí, etc.), es texto. |
-| `descripcion` | `String` | Texto libre que cuenta lo que pasó. Es obligatoria y se limita a 500 caracteres con `@Column(nullable = false, length = 500)`, porque el valor por defecto (255) se quedaría corto para describir una novedad. |
+| `id` | `Long` | Identificador único. Es la llave primaria (`@Id`) y la base de datos lo genera sola con `@GeneratedValue(strategy = GenerationType.IDENTITY)`. Se usa `Long` (y no `int`) porque es un objeto y puede ser `null` mientras la novedad no se ha guardado, su rango es mucho mayor que el de `int` (más de 2.147 millones) y es el tipo que se declara en `JpaRepository<Novedad, Long>`. |
+| `numeroGuia` | `String` | Es texto porque el número de guía puede tener letras, guiones o ceros a la izquierda (por ejemplo `TCC-2026-004581`) y no se hacen operaciones matemáticas con él. Si fuera un número, se perderían los ceros. Es obligatorio: `@NotBlank` y `@Column(nullable = false)`, y se limita a 30 caracteres con `@Size`. |
+| `nombreTransportador` | `String` | Es un nombre, o sea texto. Máximo 100 caracteres con `@Size`. |
+| `municipio` | `String` | Nombre del municipio del Valle de Aburrá (Medellín, Bello, Itagüí, etc.), es texto. Máximo 100 caracteres con `@Size`. |
+| `descripcion` | `String` | Texto libre que cuenta lo que pasó. Es obligatoria y se limita a 500 caracteres: `@Size(max = 500)` responde 400 con un mensaje claro si el texto es más largo, y `@Column(length = 500)` es el límite en la tabla (el valor por defecto, 255, se quedaría corto para describir una novedad). |
 | `fechaRegistro` | `LocalDateTime` | Guarda fecha y hora del registro. Es mejor que `Date` porque es la clase moderna de Java, no se puede modificar por accidente y es fácil de usar. Se necesita la hora (no solo el día) para saber cuándo ocurrió cada novedad. La asigna el sistema, no el cliente. |
 | `estado` | `EstadoNovedad` (enum) | Limita los valores a PENDIENTE, EN_REVISION y SOLUCIONADA. Con `@Enumerated(EnumType.STRING)` se guarda el nombre del estado en la base de datos. |
 
@@ -322,7 +329,7 @@ Todos los atributos son `private`: nadie fuera de la clase puede leerlos o modif
 
 - La clase controla cómo se usan sus datos; si mañana se quiere validar algo al asignar un valor, se hace en el setter sin cambiar el resto del programa.
 - Protege la información de cambios accidentales desde otras clases.
-- Frameworks como Hibernate y Jackson (que convierte JSON a objetos) usan estos métodos y el constructor vacío para crear y llenar los objetos.
+- Jackson (que convierte el JSON en objetos y al revés) usa los getters y setters. Hibernate necesita el constructor vacío para crear los objetos y, como las anotaciones están sobre los atributos, accede a los campos directamente.
 
 ### Anotaciones usadas
 
@@ -335,6 +342,7 @@ Todos los atributos son `private`: nadie fuera de la clase puede leerlos o modif
 | `@Column(nullable = false, length = 500)` | Configura la columna: no acepta nulos y fija el tamaño máximo. |
 | `@Enumerated(EnumType.STRING)` | Guarda el enum como texto. |
 | `@NotBlank(message = "...")` | Valida que el texto no sea nulo, ni vacío, ni solo espacios, y define el mensaje de error. |
+| `@Size(max = N, message = "...")` | Valida que el texto no pase de N caracteres; si lo supera, la API responde 400 con el mensaje en vez de fallar en la base de datos. |
 
 ---
 
@@ -392,7 +400,9 @@ El cliente **NO** envía:
 
 - **`id`:** lo genera la base de datos.
 - **`fechaRegistro`:** la asigna el sistema con la hora del servidor, para que nadie pueda inventar o alterar la fecha del reporte.
-- **`estado`:** el sistema siempre lo deja en `PENDIENTE`. Si el cliente lo manda, se ignora.
+- **`estado`:** el sistema siempre lo deja en `PENDIENTE`. Si el cliente manda un estado válido, se ignora y queda en `PENDIENTE`; si manda uno que no existe (p. ej. `"CANCELADA"`), la API lo rechaza con 400 (ver Situación D).
+
+Los valores del estado se envían tal como están en el enum, en mayúsculas (`PENDIENTE`, `EN_REVISION`, `SOLUCIONADA`); "Pendiente" en minúsculas responde 400.
 
 La razón es la confianza: datos que controla el negocio los pone el servidor, no el cliente.
 
@@ -598,7 +608,7 @@ Todos los errores responden con el mismo JSON:
    }
    ```
 
-   Esta misma validación aplica a la descripción ("La descripción de la novedad es obligatoria"). Si faltan ambos, los mensajes se unen en el campo `mensaje`.
+   Esta misma validación aplica a la descripción ("La descripción de la novedad es obligatoria"). Si faltan ambos, los mensajes se unen en el campo `mensaje` (en cualquier orden).
 
 ### Situación B. Eliminar una novedad solucionada
 
@@ -646,7 +656,7 @@ Todos los errores responden con el mismo JSON:
    }
    ```
 
-   Se busca antes de guardar a propósito: si se llamara directo a `save` con un id inexistente, se podría crear un registro nuevo en vez de dar error.
+   Se busca antes de guardar a propósito: si se llamara directo a `save` con un id inexistente, según la versión de Hibernate se crearía otra fila o saldría un error 500; en ningún caso el 404 que pide la regla.
 3. **Código HTTP:** `404 Not Found`, porque el recurso pedido no existe.
 4. **Mensaje al cliente** (para `PATCH /api/novedades/999/estado`):
 
@@ -867,6 +877,8 @@ public class GlobalExceptionHandler {
 ```
 
 `@RestControllerAdvice` hace que esta clase atienda las excepciones de todos los controladores, así el formato del error es siempre el mismo y los controllers no necesitan `try-catch`.
+
+**Mejora posible:** impedir que una novedad `SOLUCIONADA` vuelva a otro estado (respondiendo 409), para que no se pueda saltar la regla de no eliminarla cambiándole primero el estado.
 
 ---
 
